@@ -13,6 +13,7 @@ type Property = {
   city: string;
   country: string;
   created_at: string;
+  is_archived: boolean;
 };
 
 type PropertyForm = {
@@ -48,15 +49,17 @@ export default function PropertiesPage() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [actionId, setActionId] = useState<string | null>(null);
 
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
 
   const [form, setForm] = useState<PropertyForm>(emptyForm);
   const [search, setSearch] = useState("");
   const [message, setMessage] = useState("");
-  const [messageType, setMessageType] = useState<"success" | "error" | "info">("info");
+  const [messageType, setMessageType] =
+    useState<"success" | "error" | "info">("info");
 
   const isAdmin = userRole === "owner" || userRole === "admin";
 
@@ -131,7 +134,15 @@ export default function PropertiesPage() {
 
   function startEditing(property: Property) {
     if (!isAdmin) {
-      showMessage("Only company owners and admins can edit properties.", "error");
+      showMessage(
+        "Only company owners and admins can edit properties.",
+        "error"
+      );
+      return;
+    }
+
+    if (property.is_archived) {
+      showMessage("Restore this property before editing it.", "error");
       return;
     }
 
@@ -194,6 +205,7 @@ export default function PropertiesPage() {
           .update(propertyData)
           .eq("id", editingId)
           .eq("company_id", companyId)
+          .eq("is_archived", false)
           .select()
       : await supabase
           .from("properties")
@@ -231,47 +243,80 @@ export default function PropertiesPage() {
     setSaving(false);
   }
 
-  async function deleteProperty(id: string) {
+  async function changeArchiveStatus(
+    property: Property,
+    archive: boolean
+  ) {
     if (!isAdmin) {
-      showMessage("Only company owners and admins can delete properties.", "error");
+      showMessage(
+        "Only company owners and admins can archive or restore properties.",
+        "error"
+      );
       return;
     }
 
     const confirmed = window.confirm(
-      "Are you sure you want to delete this property? This action cannot be undone."
+      archive
+        ? `Archive "${property.name}"? Its units, leases and financial records will be preserved.`
+        : `Restore "${property.name}" to your active properties?`
     );
 
     if (!confirmed) return;
 
-    setDeletingId(id);
+    setActionId(property.id);
     setMessage("");
 
     const { data, error } = await supabase
       .from("properties")
-      .delete()
-      .eq("id", id)
+      .update({ is_archived: archive })
+      .eq("id", property.id)
       .eq("company_id", companyId)
+      .eq("is_archived", !archive)
       .select("id");
 
     if (error) {
-      showMessage("Could not delete property: " + error.message, "error");
+      showMessage(
+        `Could not ${archive ? "archive" : "restore"} property: ${error.message}`,
+        "error"
+      );
     } else if (!data || data.length === 0) {
-      showMessage("No property was deleted. Check your permissions.", "error");
+      showMessage(
+        "No changes were made. Please check your permissions and refresh.",
+        "error"
+      );
     } else {
-      if (editingId === id) {
+      if (editingId === property.id) {
         resetForm();
       }
 
       await loadProperties();
-      showMessage("Property deleted successfully!", "success");
+
+      showMessage(
+        archive
+          ? "Property archived successfully. Its records have been preserved."
+          : "Property restored successfully!",
+        "success"
+      );
     }
 
-    setDeletingId(null);
+    setActionId(null);
   }
+
+  const activeProperties = properties.filter(
+    (property) => !property.is_archived
+  );
+
+  const archivedProperties = properties.filter(
+    (property) => property.is_archived
+  );
+
+  const visibleProperties = showArchived
+    ? archivedProperties
+    : activeProperties;
 
   const searchText = normalizeSearch(search);
 
-  const filteredProperties = properties.filter((property) => {
+  const filteredProperties = visibleProperties.filter((property) => {
     const searchableFields = [
       property.name,
       property.property_type,
@@ -308,7 +353,7 @@ export default function PropertiesPage() {
             </h1>
 
             <p className="mt-2 text-sm text-gray-500">
-              Manage your company's property portfolio.
+              Manage your company's rental property portfolio.
             </p>
           </div>
 
@@ -322,22 +367,24 @@ export default function PropertiesPage() {
               {loading ? "Refreshing..." : "Refresh"}
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (showForm) {
-                  resetForm();
-                } else {
-                  setForm(emptyForm);
-                  setEditingId(null);
-                  setShowForm(true);
-                  setMessage("");
-                }
-              }}
-              className="rounded-xl bg-[#173d32] px-5 py-3 text-sm font-semibold text-white hover:bg-[#23614e]"
-            >
-              {showForm ? "Close Form" : "+ Add Property"}
-            </button>
+            {!showArchived && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (showForm) {
+                    resetForm();
+                  } else {
+                    setForm(emptyForm);
+                    setEditingId(null);
+                    setShowForm(true);
+                    setMessage("");
+                  }
+                }}
+                className="rounded-xl bg-[#173d32] px-5 py-3 text-sm font-semibold text-white hover:bg-[#23614e]"
+              >
+                {showForm ? "Close Form" : "+ Add Property"}
+              </button>
+            )}
           </div>
         </div>
 
@@ -357,20 +404,16 @@ export default function PropertiesPage() {
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="rounded-2xl border border-[#e6ebe4] bg-white p-6 shadow-sm">
-            <p className="text-sm text-gray-500">Total Properties</p>
+            <p className="text-sm text-gray-500">Active Properties</p>
             <p className="mt-3 text-3xl font-bold text-[#173d32]">
-              {properties.length}
+              {activeProperties.length}
             </p>
           </div>
 
           <div className="rounded-2xl border border-[#e6ebe4] bg-white p-6 shadow-sm">
-            <p className="text-sm text-gray-500">Property Locations</p>
+            <p className="text-sm text-gray-500">Archived Properties</p>
             <p className="mt-3 text-3xl font-bold text-[#173d32]">
-              {new Set(
-                properties.map((property) =>
-                  normalizeSearch(property.city)
-                )
-              ).size}
+              {archivedProperties.length}
             </p>
           </div>
         </div>
@@ -393,7 +436,6 @@ export default function PropertiesPage() {
                   <label className="mb-2 block text-sm font-medium">
                     Property Name
                   </label>
-
                   <input
                     required
                     value={form.name}
@@ -407,7 +449,6 @@ export default function PropertiesPage() {
                   <label className="mb-2 block text-sm font-medium">
                     Property Type
                   </label>
-
                   <select
                     value={form.property_type}
                     onChange={(e) =>
@@ -420,7 +461,6 @@ export default function PropertiesPage() {
                     <option>Mixed-use</option>
                     <option>Industrial</option>
                     <option>Land</option>
-                    <option>Hotel</option>
                   </select>
                 </div>
 
@@ -428,7 +468,6 @@ export default function PropertiesPage() {
                   <label className="mb-2 block text-sm font-medium">
                     Street Address
                   </label>
-
                   <input
                     required
                     value={form.address}
@@ -442,7 +481,6 @@ export default function PropertiesPage() {
                   <label className="mb-2 block text-sm font-medium">
                     City
                   </label>
-
                   <input
                     required
                     value={form.city}
@@ -456,7 +494,6 @@ export default function PropertiesPage() {
                   <label className="mb-2 block text-sm font-medium">
                     Country
                   </label>
-
                   <input
                     required
                     value={form.country}
@@ -496,17 +533,55 @@ export default function PropertiesPage() {
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 className="text-xl font-bold text-[#173d32]">
-                Your Properties
+                {showArchived ? "Archived Properties" : "Your Properties"}
               </h2>
 
               <p className="mt-1 text-sm text-gray-500">
-                View and manage registered properties.
+                {showArchived
+                  ? "View and restore previously archived properties."
+                  : "View and manage your active rental properties."}
               </p>
             </div>
 
             <span className="rounded-full bg-[#e8eee8] px-4 py-2 text-sm font-semibold text-[#173d32]">
               {filteredProperties.length} shown
             </span>
+          </div>
+
+          <div className="mt-6 flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setShowArchived(false);
+                setSearch("");
+                setMessage("");
+                resetForm();
+              }}
+              className={`rounded-xl px-5 py-3 text-sm font-semibold ${
+                !showArchived
+                  ? "bg-[#173d32] text-white"
+                  : "border border-[#dce5dc] text-[#173d32] hover:bg-[#e8eee8]"
+              }`}
+            >
+              Active Properties ({activeProperties.length})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowArchived(true);
+                setSearch("");
+                setMessage("");
+                resetForm();
+              }}
+              className={`rounded-xl px-5 py-3 text-sm font-semibold ${
+                showArchived
+                  ? "bg-[#173d32] text-white"
+                  : "border border-[#dce5dc] text-[#173d32] hover:bg-[#e8eee8]"
+              }`}
+            >
+              Archived ({archivedProperties.length})
+            </button>
           </div>
 
           <div className="mt-6">
@@ -533,18 +608,19 @@ export default function PropertiesPage() {
             <div className="py-16 text-center text-gray-500">
               Loading properties...
             </div>
-          ) : properties.length === 0 ? (
-            <div className="py-16 text-center">
-              <h3 className="text-lg font-semibold">No properties yet</h3>
-              <p className="mt-2 text-sm text-gray-500">
-                Add your first property to get started.
-              </p>
-            </div>
           ) : filteredProperties.length === 0 ? (
             <div className="py-16 text-center">
-              <p className="font-semibold">No matching properties found.</p>
+              <h3 className="text-lg font-semibold">
+                {showArchived
+                  ? "No archived properties"
+                  : "No properties found"}
+              </h3>
               <p className="mt-2 text-sm text-gray-500">
-                Try another search term.
+                {showArchived
+                  ? "Properties you archive will appear here."
+                  : search
+                    ? "Try another search term."
+                    : "Add your first property to get started."}
               </p>
             </div>
           ) : (
@@ -566,9 +642,15 @@ export default function PropertiesPage() {
                     </div>
 
                     <span className="rounded-lg bg-[#e8eee8] p-2 text-xl">
-                      {property.property_type === "Hotel" ? "🏨" : "🏢"}
+                      🏢
                     </span>
                   </div>
+
+                  {showArchived && (
+                    <span className="mt-3 inline-block rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">
+                      Archived
+                    </span>
+                  )}
 
                   <div className="mt-5 space-y-2 text-sm text-gray-600">
                     <p>
@@ -601,24 +683,43 @@ export default function PropertiesPage() {
 
                     {isAdmin && (
                       <div className="mt-4 flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => startEditing(property)}
-                          className="rounded-lg bg-[#e8eee8] px-4 py-2 text-sm font-semibold text-[#173d32] hover:bg-[#dce8dc]"
-                        >
-                          Edit
-                        </button>
+                        {!showArchived ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => startEditing(property)}
+                              className="rounded-lg bg-[#e8eee8] px-4 py-2 text-sm font-semibold text-[#173d32] hover:bg-[#dce8dc]"
+                            >
+                              Edit
+                            </button>
 
-                        <button
-                          type="button"
-                          disabled={deletingId === property.id}
-                          onClick={() => void deleteProperty(property.id)}
-                          className="rounded-lg bg-red-50 px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
-                        >
-                          {deletingId === property.id
-                            ? "Deleting..."
-                            : "Delete"}
-                        </button>
+                            <button
+                              type="button"
+                              disabled={actionId === property.id}
+                              onClick={() =>
+                                void changeArchiveStatus(property, true)
+                              }
+                              className="rounded-lg bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                            >
+                              {actionId === property.id
+                                ? "Archiving..."
+                                : "Archive"}
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={actionId === property.id}
+                            onClick={() =>
+                              void changeArchiveStatus(property, false)
+                            }
+                            className="rounded-lg bg-[#e8eee8] px-4 py-2 text-sm font-semibold text-[#173d32] hover:bg-[#dce8dc] disabled:opacity-50"
+                          >
+                            {actionId === property.id
+                              ? "Restoring..."
+                              : "Restore Property"}
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>

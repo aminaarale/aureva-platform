@@ -8,6 +8,7 @@ import { supabase } from "@/lib/supabase";
 type Property = {
   id: string;
   name: string;
+  is_archived: boolean;
 };
 
 type Unit = {
@@ -18,6 +19,7 @@ type Unit = {
   unit_type: string;
   monthly_rent: number;
   status: string;
+  is_archived: boolean;
   created_at: string;
 };
 
@@ -28,6 +30,7 @@ type Lease = {
 };
 
 type UnitStatus = "vacant" | "occupied" | "maintenance";
+type UnitTab = "active" | "archived";
 
 const emptyForm = {
   propertyId: "",
@@ -48,16 +51,19 @@ export default function UnitsPage() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [deletingId, setDeletingId] = useState("");
+  const [actionId, setActionId] = useState("");
+
   const [leaseCheckError, setLeaseCheckError] = useState(false);
 
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState("");
   const [form, setForm] = useState(emptyForm);
 
+  const [activeTab, setActiveTab] = useState<UnitTab>("active");
   const [search, setSearch] = useState("");
   const [propertyFilter, setPropertyFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
+
   const [message, setMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
 
@@ -101,7 +107,7 @@ export default function UnitsPage() {
       ] = await Promise.all([
         supabase
           .from("properties")
-          .select("id, name")
+          .select("id, name, is_archived")
           .eq("company_id", currentCompanyId),
 
         supabase
@@ -119,23 +125,21 @@ export default function UnitsPage() {
       if (propertyError) throw propertyError;
       if (unitError) throw unitError;
 
-      setProperties(propertyData ?? []);
+      setProperties((propertyData ?? []) as Property[]);
       setUnits((unitData ?? []) as Unit[]);
 
       if (leaseError) {
         setLeases([]);
         setLeaseCheckError(true);
         setErrorMessage(
-          "Units loaded, but lease records could not be checked. Deletion is disabled until this is resolved."
+          "Units loaded, but lease records could not be checked. Archiving is disabled until this is resolved."
         );
       } else {
         setLeases((leaseData ?? []) as Lease[]);
       }
     } catch (error) {
       setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Could not load Units."
+        error instanceof Error ? error.message : "Could not load Units."
       );
     } finally {
       setLoading(false);
@@ -146,9 +150,18 @@ export default function UnitsPage() {
     loadData();
   }, [loadData]);
 
+  const activeProperties = properties.filter(
+    (property) => !property.is_archived
+  );
+
   const propertyName = (id: string) =>
     properties.find((property) => property.id === id)?.name ??
     "Unknown property";
+
+  const isPropertyActive = (id: string) =>
+    properties.some(
+      (property) => property.id === id && !property.is_archived
+    );
 
   const leasesForUnit = (unitId: string) =>
     leases.filter((lease) => lease.unit_id === unitId);
@@ -157,9 +170,6 @@ export default function UnitsPage() {
     leasesForUnit(unitId).some(
       (lease) => lease.status?.toLowerCase() === "active"
     );
-
-  const hasLeaseHistory = (unitId: string) =>
-    leasesForUnit(unitId).length > 0;
 
   const effectiveStatus = (unit: Unit): UnitStatus => {
     if (hasActiveLease(unit.id)) return "occupied";
@@ -176,21 +186,22 @@ export default function UnitsPage() {
     return "vacant";
   };
 
-  const totalUnits = units.length;
+  const activeUnits = units.filter((unit) => !unit.is_archived);
+  const archivedUnits = units.filter((unit) => unit.is_archived);
 
-  const occupiedUnits = units.filter(
+  const occupiedUnits = activeUnits.filter(
     (unit) => effectiveStatus(unit) === "occupied"
   ).length;
 
-  const vacantUnits = units.filter(
+  const vacantUnits = activeUnits.filter(
     (unit) => effectiveStatus(unit) === "vacant"
   ).length;
 
-  const maintenanceUnits = units.filter(
+  const maintenanceUnits = activeUnits.filter(
     (unit) => effectiveStatus(unit) === "maintenance"
   ).length;
 
-  const monthlyRent = units
+  const monthlyRent = activeUnits
     .filter((unit) => effectiveStatus(unit) === "occupied")
     .reduce(
       (total, unit) => total + Number(unit.monthly_rent || 0),
@@ -201,23 +212,46 @@ export default function UnitsPage() {
     const query = search.trim().toLowerCase();
 
     return units.filter((unit) => {
+      const matchesTab =
+        activeTab === "active"
+          ? !unit.is_archived
+          : unit.is_archived;
+
+      const property = properties.find(
+        (item) => item.id === unit.property_id
+      );
+
       const matchesSearch =
         !query ||
         unit.unit_name.toLowerCase().includes(query) ||
         unit.unit_type.toLowerCase().includes(query) ||
-        propertyName(unit.property_id).toLowerCase().includes(query);
+        (property?.name ?? "").toLowerCase().includes(query);
 
       const matchesProperty =
         propertyFilter === "all" ||
         unit.property_id === propertyFilter;
 
       const matchesStatus =
+        activeTab === "archived" ||
         statusFilter === "all" ||
         effectiveStatus(unit) === statusFilter;
 
-      return matchesSearch && matchesProperty && matchesStatus;
+      return (
+        matchesTab &&
+        matchesSearch &&
+        matchesProperty &&
+        matchesStatus
+      );
     });
-  }, [units, properties, search, propertyFilter, statusFilter, leases]);
+  }, [
+    units,
+    properties,
+    search,
+    propertyFilter,
+    statusFilter,
+    activeTab,
+    leases,
+  ]);
 
   function openAddForm() {
     setEditingId("");
@@ -228,6 +262,8 @@ export default function UnitsPage() {
   }
 
   function openEditForm(unit: Unit) {
+    if (unit.is_archived) return;
+
     setEditingId(unit.id);
     setForm({
       propertyId: unit.property_id,
@@ -236,6 +272,7 @@ export default function UnitsPage() {
       monthlyRent: String(unit.monthly_rent),
       status: effectiveStatus(unit),
     });
+
     setMessage("");
     setErrorMessage("");
     setShowForm(true);
@@ -259,6 +296,12 @@ export default function UnitsPage() {
         throw new Error("Please select a property.");
       }
 
+      if (!isPropertyActive(form.propertyId)) {
+        throw new Error(
+          "This property is archived. Restore it before adding or editing units."
+        );
+      }
+
       if (!form.unitName.trim()) {
         throw new Error("Please enter a unit name.");
       }
@@ -269,16 +312,25 @@ export default function UnitsPage() {
         throw new Error("Please enter a valid monthly rent.");
       }
 
-      if (editingId) {
-        const existingUnit = units.find(
-          (unit) => unit.id === editingId
-        );
+      // Prevent duplicate unit names within the same property.
+      const normalizedName = form.unitName.trim().toLowerCase();
 
-        if (
-          existingUnit &&
-          hasActiveLease(editingId) &&
-          form.status === "vacant"
-        ) {
+      const duplicate = units.some(
+        (unit) =>
+          unit.property_id === form.propertyId &&
+          unit.unit_name.trim().toLowerCase() === normalizedName &&
+          !unit.is_archived &&
+          unit.id !== editingId
+      );
+
+      if (duplicate) {
+        throw new Error(
+          "A unit with this name already exists in this property."
+        );
+      }
+
+      if (editingId) {
+        if (hasActiveLease(editingId) && form.status === "vacant") {
           throw new Error(
             "This unit has an active lease and cannot be marked vacant."
           );
@@ -295,6 +347,7 @@ export default function UnitsPage() {
           })
           .eq("id", editingId)
           .eq("company_id", companyId)
+          .eq("is_archived", false)
           .select()
           .single();
 
@@ -317,6 +370,7 @@ export default function UnitsPage() {
             unit_type: form.unitType,
             monthly_rent: rent,
             status: form.status,
+            is_archived: false,
           })
           .select()
           .single();
@@ -330,90 +384,164 @@ export default function UnitsPage() {
       closeForm();
     } catch (error) {
       setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Could not save unit."
+        error instanceof Error ? error.message : "Could not save unit."
       );
     } finally {
       setSaving(false);
     }
   }
 
-  async function deleteUnit(unit: Unit) {
+  async function archiveUnit(unit: Unit) {
     if (!isAdmin) {
-      setErrorMessage("Only company admins can delete units.");
+      setErrorMessage("Only company admins can archive units.");
       return;
     }
 
     if (leaseCheckError) {
       setErrorMessage(
-        "Cannot delete this unit because lease records could not be checked."
+        "Cannot archive this unit because lease records could not be checked."
       );
       return;
     }
 
-    if (hasLeaseHistory(unit.id)) {
+    if (hasActiveLease(unit.id)) {
       setErrorMessage(
-        "This unit has lease history and cannot be deleted. Keep it for your records."
+        "This unit has an active lease. End or update the lease before archiving the unit."
       );
       return;
     }
 
     const confirmed = window.confirm(
-      `Are you sure you want to delete ${unit.unit_name}? This action cannot be undone.`
+      `Archive ${unit.unit_name}? Its lease history and records will be preserved.`
     );
 
     if (!confirmed) return;
 
-    setDeletingId(unit.id);
-    setErrorMessage("");
+    setActionId(unit.id);
     setMessage("");
+    setErrorMessage("");
 
     try {
-      // Check again immediately before deletion.
+      // Check lease records again immediately before archiving.
       const { data: linkedLeases, error: leaseError } =
         await supabase
           .from("leases")
-          .select("id")
-          .eq("unit_id", unit.id)
-          .limit(1);
+          .select("id, status")
+          .eq("unit_id", unit.id);
 
       if (leaseError) throw leaseError;
 
-      if (linkedLeases && linkedLeases.length > 0) {
+      const activeLeaseExists = (linkedLeases ?? []).some(
+        (lease) => lease.status?.toLowerCase() === "active"
+      );
+
+      if (activeLeaseExists) {
         throw new Error(
-          "This unit now has a linked lease and cannot be deleted."
+          "This unit has an active lease and cannot be archived."
         );
       }
 
       const { data, error } = await supabase
         .from("units")
-        .delete()
+        .update({ is_archived: true })
         .eq("id", unit.id)
         .eq("company_id", companyId)
+        .eq("is_archived", false)
         .select("id");
 
       if (error) throw error;
 
       if (!data || data.length === 0) {
-        throw new Error(
-          "Unit was not deleted. Check your permissions."
-        );
+        throw new Error("Unit was not archived. Check your permissions.");
       }
 
       setUnits((previous) =>
-        previous.filter((item) => item.id !== unit.id)
+        previous.map((item) =>
+          item.id === unit.id
+            ? { ...item, is_archived: true }
+            : item
+        )
       );
 
-      setMessage("Unit deleted successfully.");
+      setMessage("Unit archived successfully.");
     } catch (error) {
       setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Could not delete unit."
+        error instanceof Error ? error.message : "Could not archive unit."
       );
     } finally {
-      setDeletingId("");
+      setActionId("");
+    }
+  }
+
+  async function restoreUnit(unit: Unit) {
+    if (!isAdmin) {
+      setErrorMessage("Only company admins can restore units.");
+      return;
+    }
+
+    if (!isPropertyActive(unit.property_id)) {
+      setErrorMessage(
+        "This unit belongs to an archived property. Restore the property first."
+      );
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Restore ${unit.unit_name}? It will appear in your active units again.`
+    );
+
+    if (!confirmed) return;
+
+    setActionId(unit.id);
+    setMessage("");
+    setErrorMessage("");
+
+    try {
+      // Prevent restoring a duplicate active unit name.
+      const duplicate = units.some(
+        (item) =>
+          item.id !== unit.id &&
+          item.property_id === unit.property_id &&
+          item.unit_name.trim().toLowerCase() ===
+            unit.unit_name.trim().toLowerCase() &&
+          !item.is_archived
+      );
+
+      if (duplicate) {
+        throw new Error(
+          "Another active unit already uses this name in the same property. Rename that unit before restoring this one."
+        );
+      }
+
+      const { data, error } = await supabase
+        .from("units")
+        .update({ is_archived: false })
+        .eq("id", unit.id)
+        .eq("company_id", companyId)
+        .eq("is_archived", true)
+        .select("id");
+
+      if (error) throw error;
+
+      if (!data || data.length === 0) {
+        throw new Error("Unit was not restored. Check your permissions.");
+      }
+
+      setUnits((previous) =>
+        previous.map((item) =>
+          item.id === unit.id
+            ? { ...item, is_archived: false }
+            : item
+        )
+      );
+
+      setMessage("Unit restored successfully.");
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Could not restore unit."
+      );
+    } finally {
+      setActionId("");
     }
   }
 
@@ -452,9 +580,7 @@ export default function UnitsPage() {
               AURÉVA PROPERTY MANAGEMENT
             </p>
 
-            <h1 className="mt-2 text-3xl font-semibold">
-              Units
-            </h1>
+            <h1 className="mt-2 text-3xl font-semibold">Units</h1>
 
             <p className="mt-2 text-sm text-gray-500">
               Manage apartments, offices, shops and other spaces.
@@ -463,7 +589,7 @@ export default function UnitsPage() {
 
           <button
             onClick={openAddForm}
-            disabled={properties.length === 0}
+            disabled={activeProperties.length === 0}
             className="rounded-xl bg-[#173d32] px-5 py-3 font-medium text-white shadow-sm hover:bg-[#245748] disabled:cursor-not-allowed disabled:opacity-50"
           >
             + Add unit
@@ -482,20 +608,19 @@ export default function UnitsPage() {
           </div>
         )}
 
-        {properties.length === 0 && !loading && (
+        {activeProperties.length === 0 && !loading && (
           <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-            You need to register a property before adding units.
+            You need an active property before adding units.
           </div>
         )}
 
         {/* Summary cards */}
 
         <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-
           <div className="rounded-2xl bg-white p-5 shadow-sm">
-            <p className="text-sm text-gray-500">Total units</p>
+            <p className="text-sm text-gray-500">Active units</p>
             <p className="mt-3 text-3xl font-semibold">
-              {totalUnits}
+              {activeUnits.length}
             </p>
           </div>
 
@@ -533,8 +658,7 @@ export default function UnitsPage() {
           </p>
 
           <p className="mt-2 text-xs text-white/60">
-            Calculated using the monthly rent of units with active leases
-            or occupied status.
+            Calculated using active units with active leases or occupied status.
           </p>
         </div>
 
@@ -550,7 +674,6 @@ export default function UnitsPage() {
             </h2>
 
             <div className="grid gap-5 md:grid-cols-2">
-
               <div>
                 <label className="mb-2 block text-sm font-medium">
                   Property
@@ -569,7 +692,7 @@ export default function UnitsPage() {
                 >
                   <option value="">Select property</option>
 
-                  {properties.map((property) => (
+                  {activeProperties.map((property) => (
                     <option key={property.id} value={property.id}>
                       {property.name}
                     </option>
@@ -669,8 +792,7 @@ export default function UnitsPage() {
 
                 {editingId && hasActiveLease(editingId) && (
                   <p className="mt-2 text-xs text-amber-700">
-                    This unit has an active lease, so its status is
-                    automatically treated as occupied.
+                    This unit has an active lease, so its status is automatically treated as occupied.
                   </p>
                 )}
               </div>
@@ -703,12 +825,9 @@ export default function UnitsPage() {
         {/* Units list */}
 
         <div className="mt-8 rounded-2xl bg-white p-6 shadow-sm">
-
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold">
-                Your units
-              </h2>
+              <h2 className="text-lg font-semibold">Your units</h2>
 
               <p className="mt-1 text-sm text-gray-500">
                 Search and manage your registered units.
@@ -720,10 +839,43 @@ export default function UnitsPage() {
             </span>
           </div>
 
+          {/* Active and archived tabs */}
+
+          <div className="mt-6 flex flex-wrap gap-3 border-b border-gray-100">
+            <button
+              onClick={() => {
+                setActiveTab("active");
+                setPropertyFilter("all");
+                setStatusFilter("all");
+              }}
+              className={`border-b-2 px-4 py-3 text-sm font-medium ${
+                activeTab === "active"
+                  ? "border-[#287b70] text-[#287b70]"
+                  : "border-transparent text-gray-500"
+              }`}
+            >
+              Active ({activeUnits.length})
+            </button>
+
+            <button
+              onClick={() => {
+                setActiveTab("archived");
+                setPropertyFilter("all");
+                setStatusFilter("all");
+              }}
+              className={`border-b-2 px-4 py-3 text-sm font-medium ${
+                activeTab === "archived"
+                  ? "border-[#287b70] text-[#287b70]"
+                  : "border-transparent text-gray-500"
+              }`}
+            >
+              Archived ({archivedUnits.length})
+            </button>
+          </div>
+
           {/* Search and filters */}
 
           <div className="mt-6 grid gap-3 md:grid-cols-3">
-
             <input
               type="search"
               placeholder="Search units or properties..."
@@ -742,14 +894,16 @@ export default function UnitsPage() {
               {properties.map((property) => (
                 <option key={property.id} value={property.id}>
                   {property.name}
+                  {property.is_archived ? " (Archived)" : ""}
                 </option>
               ))}
             </select>
 
             <select
               value={statusFilter}
+              disabled={activeTab === "archived"}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="rounded-xl border border-gray-200 p-3 outline-none focus:border-[#287b70]"
+              className="rounded-xl border border-gray-200 p-3 outline-none focus:border-[#287b70] disabled:bg-gray-100"
             >
               <option value="all">All statuses</option>
               <option value="vacant">Vacant</option>
@@ -762,30 +916,23 @@ export default function UnitsPage() {
             <p className="py-12 text-center text-sm text-gray-500">
               Loading units...
             </p>
-          ) : units.length === 0 ? (
-            <div className="py-16 text-center">
-              <p className="font-medium">
-                No units registered yet
-              </p>
-
-              <p className="mt-2 text-sm text-gray-500">
-                Add a unit to one of your properties.
-              </p>
-            </div>
           ) : filteredUnits.length === 0 ? (
             <div className="py-16 text-center">
               <p className="font-medium">
-                No matching units found
+                {activeTab === "active"
+                  ? "No active units found"
+                  : "No archived units found"}
               </p>
 
               <p className="mt-2 text-sm text-gray-500">
-                Try changing your search or filters.
+                {activeTab === "active"
+                  ? "Add a unit to one of your active properties."
+                  : "Archived units will appear here."}
               </p>
             </div>
           ) : (
             <div className="mt-6 overflow-x-auto">
-              <table className="w-full min-w-[850px] text-left text-sm">
-
+              <table className="w-full min-w-[900px] text-left text-sm">
                 <thead>
                   <tr className="border-b text-gray-500">
                     <th className="p-3">Unit</th>
@@ -802,7 +949,9 @@ export default function UnitsPage() {
                   {filteredUnits.map((unit) => {
                     const unitStatus = effectiveStatus(unit);
                     const leaseCount = leasesForUnit(unit.id).length;
-                    const protectedUnit = leaseCount > 0;
+                    const propertyArchived = !isPropertyActive(
+                      unit.property_id
+                    );
 
                     return (
                       <tr
@@ -815,11 +964,15 @@ export default function UnitsPage() {
 
                         <td className="p-3">
                           {propertyName(unit.property_id)}
+
+                          {propertyArchived && (
+                            <span className="ml-2 rounded-full bg-amber-100 px-2 py-1 text-xs text-amber-800">
+                              Property archived
+                            </span>
+                          )}
                         </td>
 
-                        <td className="p-3">
-                          {unit.unit_type}
-                        </td>
+                        <td className="p-3">{unit.unit_type}</td>
 
                         <td className="p-3">
                           KSh{" "}
@@ -829,11 +982,17 @@ export default function UnitsPage() {
                         </td>
 
                         <td className="p-3">
-                          <span
-                            className={`rounded-full px-3 py-1 text-xs font-medium ${statusStyle(unitStatus)}`}
-                          >
-                            {statusLabel(unitStatus)}
-                          </span>
+                          {unit.is_archived ? (
+                            <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-gray-600">
+                              Archived
+                            </span>
+                          ) : (
+                            <span
+                              className={`rounded-full px-3 py-1 text-xs font-medium ${statusStyle(unitStatus)}`}
+                            >
+                              {statusLabel(unitStatus)}
+                            </span>
+                          )}
                         </td>
 
                         <td className="p-3">
@@ -843,34 +1002,62 @@ export default function UnitsPage() {
 
                         <td className="p-3">
                           <div className="flex items-center gap-3">
-                            <button
-                              onClick={() => openEditForm(unit)}
-                              className="font-medium text-[#287b70] hover:underline"
-                            >
-                              Edit
-                            </button>
+                            {!unit.is_archived ? (
+                              <>
+                                <button
+                                  onClick={() => openEditForm(unit)}
+                                  disabled={propertyArchived}
+                                  title={
+                                    propertyArchived
+                                      ? "Restore the property before editing this unit"
+                                      : "Edit unit"
+                                  }
+                                  className="font-medium text-[#287b70] hover:underline disabled:cursor-not-allowed disabled:opacity-40"
+                                >
+                                  Edit
+                                </button>
 
-                            {isAdmin && (
-                              <button
-                                onClick={() => deleteUnit(unit)}
-                                disabled={
-                                  protectedUnit ||
-                                  leaseCheckError ||
-                                  deletingId === unit.id
-                                }
-                                title={
-                                  protectedUnit
-                                    ? "Units with lease history cannot be deleted"
-                                    : "Delete unit"
-                                }
-                                className="font-medium text-red-600 hover:underline disabled:cursor-not-allowed disabled:opacity-40"
-                              >
-                                {deletingId === unit.id
-                                  ? "Deleting..."
-                                  : protectedUnit
-                                    ? "Protected"
-                                    : "Delete"}
-                              </button>
+                                {isAdmin && (
+                                  <button
+                                    onClick={() => archiveUnit(unit)}
+                                    disabled={
+                                      leaseCheckError ||
+                                      hasActiveLease(unit.id) ||
+                                      actionId === unit.id
+                                    }
+                                    title={
+                                      hasActiveLease(unit.id)
+                                        ? "End the active lease before archiving"
+                                        : "Archive unit"
+                                    }
+                                    className="font-medium text-amber-700 hover:underline disabled:cursor-not-allowed disabled:opacity-40"
+                                  >
+                                    {actionId === unit.id
+                                      ? "Working..."
+                                      : "Archive"}
+                                  </button>
+                                )}
+                              </>
+                            ) : (
+                              isAdmin && (
+                                <button
+                                  onClick={() => restoreUnit(unit)}
+                                  disabled={
+                                    propertyArchived ||
+                                    actionId === unit.id
+                                  }
+                                  title={
+                                    propertyArchived
+                                      ? "Restore the property first"
+                                      : "Restore unit"
+                                  }
+                                  className="font-medium text-emerald-700 hover:underline disabled:cursor-not-allowed disabled:opacity-40"
+                                >
+                                  {actionId === unit.id
+                                    ? "Working..."
+                                    : "Restore"}
+                                </button>
+                              )
                             )}
                           </div>
                         </td>
