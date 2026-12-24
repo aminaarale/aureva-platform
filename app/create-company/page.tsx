@@ -55,23 +55,23 @@ export default function CreateCompanyPage() {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-[#f5f2ea] p-6">
+    <main className="min-h-screen flex items-center justify-center bg-background p-6">
       <form
         onSubmit={handleCreateCompany}
-        className="w-full max-w-md space-y-5 rounded-2xl bg-white p-8 shadow-lg"
+        className="w-full max-w-md space-y-5 rounded-2xl border border-[#E9DED5] bg-white p-8 shadow-lg"
       >
-        <h1 className="text-3xl font-semibold text-[#203b32]">
+        <h1 className="text-3xl font-bold text-[#6D4C5B]">
           AURÉVA
         </h1>
 
-        <p className="text-gray-600">
-          Set up your real estate or hotel management company.
+        <p className="text-[#786E68]">
+          Set up your property management company and start managing your properties, tenants and rental operations.
         </p>
 
         <input
           type="text"
           placeholder="Enter your company name"
-          className="w-full rounded-lg border p-3"
+          className="w-full rounded-xl border border-[#E9DED5] p-3 outline-none focus:border-[#D97757]"
           value={companyName}
           onChange={(e) => setCompanyName(e.target.value)}
           required
@@ -80,13 +80,13 @@ export default function CreateCompanyPage() {
         <button
           type="submit"
           disabled={loading}
-          className="w-full rounded-lg bg-[#203b32] p-3 text-white disabled:opacity-50"
+          className="w-full rounded-xl bg-[#6D4C5B] p-3 font-semibold text-white transition hover:bg-[#523644] disabled:opacity-50"
         >
           {loading ? "Creating company..." : "Create company"}
         </button>
 
         {message && (
-          <p className="text-sm text-gray-700">{message}</p>
+          <p className="text-sm text-[#786E68]">{message}</p>
         )}
       </form>
     </main>
